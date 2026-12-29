@@ -1,0 +1,126 @@
+name: Agent Rules
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'AGENTS.md'
+      - '**/AGENTS.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-rules-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  generate:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.generate.outputs.changed }}
+      target_sha: ${{ steps.generate.outputs.target_sha }}
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout Agent Rules skill (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: lufox-digital/agent-rules-skill
+          ref: '106074e0b94b037f3941f233e7ae69184c4204e3'
+          path: rules-skill
+          persist-credentials: false
+      - name: Generate and verify AGENTS.md
+        id: generate
+        shell: bash
+        run: |
+          set -euo pipefail
+          project="$GITHUB_WORKSPACE/candidate"
+          scripts="$GITHUB_WORKSPACE/rules-skill/skills/agent-rules/scripts"
+          command -v jq
+          bash "$scripts/detect-project.sh" "$project"
+          bash "$scripts/detect-scopes.sh" "$project"
+          bash "$scripts/generate-agents.sh" "$project" --style=thin --update --no-symlinks
+          bash "$scripts/validate-structure.sh" "$project"
+          bash "$scripts/verify-content.sh" "$project"
+          # Static command checks only; no arbitrary project commands or smoke tests.
+          DRY_RUN=true SMOKE_TEST=false bash "$scripts/verify-commands.sh" "$project" --allow-empty
+          test "$(wc -l < "$project/AGENTS.md")" -lt 150
+          cd "$project"
+          git add -A -- ':(glob)**/AGENTS.md'
+          # Only regular AGENTS.md files may enter the proposal; no deletes or shims.
+          while IFS= read -r -d "" p; do
+            [[ "${p##*/}" == AGENTS.md && -f "$p" && ! -L "$p" ]] || exit 1
+          done < <(git diff --cached --name-only -z)
+          echo "target_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No AGENTS.md changes." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --cached --binary > "$RUNNER_TEMP/agent-rules.patch"
+            echo "Review proposed files and confirm any generated TODOs or inferred policies." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload AGENTS.md patch
+        if: steps.generate.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-rules-patch
+          path: ${{ runner.temp }}/agent-rules.patch
+          retention-days: 3
+
+  publish:
+    needs: generate
+    if: needs.generate.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout exact target commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.generate.outputs.target_sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-rules-patch
+          path: ${{ runner.temp }}/proposal
+      - name: Publish review branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          EXPECTED_SHA: ${{ needs.generate.outputs.target_sha }}
+          OPEN_PR: ${{ vars.AGENT_RULES_OPEN_PR }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git ls-remote origin "refs/heads/$BASE_BRANCH" | cut -f1)" != "$EXPECTED_SHA" ]]; then
+            echo "::notice::Main changed; run again on the latest revision."
+            exit 0
+          fi
+          branch="agent-rules/context-$GITHUB_RUN_ID"
+          if [[ -n "$(git ls-remote origin "refs/heads/$branch")" ]]; then
+            echo "::notice::Proposal branch exists; review it before running again."
+            exit 0
+          fi
+          git apply --check --index "$RUNNER_TEMP/proposal/agent-rules.patch"
+          git apply --index "$RUNNER_TEMP/proposal/agent-rules.patch"
+          while IFS= read -r -d "" p; do
+            [[ "${p##*/}" == AGENTS.md && -f "$p" && ! -L "$p" ]] || exit 1
+          done < <(git diff --cached --name-only -z)
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "docs: update agent rules"
+          git push origin "HEAD:refs/heads/$branch"
+          echo "Review proposal: https://github.com/$GITHUB_REPOSITORY/compare/$BASE_BRANCH...$branch?expand=1" >> "$GITHUB_STEP_SUMMARY"
+          # Set repository variable AGENT_RULES_OPEN_PR=true only after explicitly
+          # enabling Actions PR creation in repository settings.
+          if [[ "$OPEN_PR" == true ]]; then
+            gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE_BRANCH" --head "$branch" \
+              --title "docs: update AGENTS.md" --body "Generated by the pinned Agent Rules skill. Review generated policies, TODOs and command verification before merging."
+          fi
