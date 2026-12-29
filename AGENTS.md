@@ -1,0 +1,132 @@
+<!-- FOR AI AGENTS - Human readability is a side effect, not a goal -->
+<!-- Managed by agent: keep sections and order; edit content, not structure -->
+<!-- Last updated: 2026-12-29 | Last verified: never -->
+
+# AGENTS.md
+
+**Precedence:** the **closest `AGENTS.md`** to the files you're changing wins. Root holds global defaults only.
+
+## Commands (unverified)
+> Source: CI (github-actions) — CI-sourced commands are most reliable
+
+<!-- AGENTS-GENERATED:START commands -->
+| Task | Command | ~Time |
+|------|---------|-------|
+| Typecheck | mypy . | ~15s |
+| Lint | ruff check . | ~10s |
+| Format | ruff format . | ~5s |
+| Test (single) | pytest | ~2s |
+| Test (all) | pytest | ~30s |
+<!-- AGENTS-GENERATED:END commands -->
+
+> If commands fail, verify against Makefile/package.json/composer.json or ask user to update.
+
+## Response Style
+- Answer first, elaborate only if needed. No sycophantic openers ("Great question!", "Absolutely!").
+- For yes/no or status questions, lead with the answer.
+- Skip preamble. Match response length to task complexity.
+
+## Workflow
+1. **Before coding**: Read nearest `AGENTS.md` + check Golden Samples for the area you're touching
+2. **After each change**: Run the smallest relevant check (lint → typecheck → single test)
+3. **Before committing**: Run full test suite if changes affect >2 files or touch shared code
+4. **Before claiming done**: Run verification and **show output as evidence** — never say "try again", "should work now", "tested", "verified", or "all green" without pasted command output in the same turn
+
+## File Map
+<!-- AGENTS-GENERATED:START filemap -->
+```
+src/             → application source code
+tests/           → test suites
+```
+<!-- AGENTS-GENERATED:END filemap -->
+
+## Golden Samples (follow these patterns)
+<!-- AGENTS-GENERATED:START golden-samples -->
+| For | Reference | Key patterns |
+|-----|-----------|--------------|
+| Test | `tests/test_simple.py` | test structure |
+<!-- AGENTS-GENERATED:END golden-samples -->
+
+## Heuristics (quick decisions)
+<!-- AGENTS-GENERATED:START heuristics -->
+| When | Do |
+|------|-----|
+| Adding dependency | Update `pyproject.toml` |
+| Adding tests | Create in `tests/` directory |
+| Committing | Include ticket references (JIRA-123, #123) |
+| Merging PRs | Create merge commits |
+| Creating branches | Use Include ticket reference in name |
+| Adding dependency | Ask first - we minimize deps |
+| Unsure about pattern | Check Golden Samples above |
+<!-- AGENTS-GENERATED:END heuristics -->
+
+<!-- AGENTS-GENERATED:START ci-rules -->
+## CI/Quality Gates
+> Platform: github-actions
+<!-- AGENTS-GENERATED:END ci-rules -->
+
+## Boundaries
+
+### Always Do
+- Run pre-commit checks before committing
+- Add tests for new code paths
+- Use conventional commit format: `type(scope): subject`
+- Use **atomic commits** (one logical change per commit); preserve signatures, keep bisection useful
+- **Show test output as evidence before claiming work is complete** — never say "try again", "should work now", "tested", "verified", or "all green" without pasted command output
+- Before any edit, verify `pwd` resolves inside the intended repo worktree — not `.bare/`, not `~/.claude/skills/…`, not `~/.claude/plugins/cache/…` (those are read-only caches that get clobbered on update)
+- Write the smallest code that solves the stated problem: no extra option, no abstraction for a single use, no handling of a case that cannot happen. When 50 lines can do the work of your 200, write the 50
+- Before you introduce a pattern or follow a reviewer's suggestion, read one or two files for the same concern and match them. A file for another concern (build, test) is no precedent. Do it differently only after you showed that the existing way fails here. When no such file exists, choose the pattern yourself and name it in the pull request
+- Remove only the leftovers of your own change. Report dead code that was there before
+- Comments, documentation and `AGENTS.md` files say what holds now; how it was before goes into the commit message. Changelogs, release notes, ADRs, migration notes, version markers (`@since`, `@deprecated`) and notes that name what replaced an old name keep the history
+- For upstream dependency fixes: run **full** test suite, not just affected tests
+- Force-push only with `--force-with-lease`
+- **Changelog:** TODO: no changelog file found — name where changes are recorded (for example the release notes) and which pull request writes them
+- Follow PEP 8 style guide and Python >=3.9
+pip install features
+
+### Ask First
+- Adding new dependencies
+- Modifying CI/CD configuration
+- Changing public API signatures
+- Running full e2e test suites
+- Repo-wide refactoring or rewrites
+- Rewriting code that works, also in one file — a bug fix stays a bug fix
+- Leaving out something that this file demands, because another rule collides with it
+- Operations that touch >3 repos (produce a dry-run plan first)
+
+### Never Do
+- Commit secrets, credentials, or sensitive data
+- Modify vendor/, node_modules/, or generated files
+- Delete, disable, skip or weaken a test, a check or a validation to get a green result. A test that expects an error asserts it, so that the output stays clean
+- Assert on the behavior of a mock, or mock in an end-to-end test
+- Deliver a stub or a TODO in place of core functionality — say openly what is not done
+- Reset or regenerate a user's configuration (`.env`, overrides) — change only what was asked, and save a copy before a risky edit
+- Push directly to main/master branch — open a PR
+- Merge a PR before all review threads are resolved
+- Squash commits during merge or rebase unless the user explicitly asked
+- Edit installed skill/plugin cache paths (`~/.claude/skills/`, `~/.claude/plugins/cache/`, `**/.bare/**`) — always the source worktree
+- Reply to review comments with bare "Addressed" or "Fixed" — cite the resolving commit SHA
+- Delete migration files or schema changes
+- Use `secrets: inherit` in reusable GitHub Actions workflows (pass secrets explicitly)
+- Commit requirements.txt without pyproject.toml changes
+- Use print() for logging in production code
+
+## Contributing (for AI agents)
+- **Comprehension**: Understand the problem before submitting code. Read the linked issue, understand *why* the change is needed, not just *what* to change.
+- **Context**: Every PR must explain the trade-offs considered and link to the issue it addresses. Disclose AI assistance if the project requires it.
+- **Continuity**: Respond to review feedback. Drive-by PRs without follow-up will be closed.
+
+<!-- AGENTS-GENERATED:START module-boundaries -->
+
+<!-- AGENTS-GENERATED:END module-boundaries -->
+
+## Scoped AGENTS.md (MUST read when working in these directories)
+<!-- AGENTS-GENERATED:START scope-index -->
+- `./.github/workflows/AGENTS.md` — GitHub Actions workflows and CI/CD automation
+<!-- AGENTS-GENERATED:END scope-index -->
+
+> **Agents**: When you read or edit files in a listed directory, you **must** load its AGENTS.md first. It contains directory-specific conventions that override this root file.
+
+## When instructions conflict
+The nearest `AGENTS.md` wins. Explicit user prompts override files. When a general rule collides with a convention of this repository, follow the repository and say so in the pull request.
+- For Python-specific patterns, follow PEP 8 and project tooling (ruff/black)
