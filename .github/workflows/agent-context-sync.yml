@@ -44,7 +44,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ vars.ACS_REPOSITORY }}
-          ref: '56562041207c28662ad3ebe675f2bfb426d3e5bf'
+          ref: '2286987ecd8fa4eb9eeb9a1cbc9c828288b39cc0'
           token: ${{ secrets.ACS_READ_TOKEN }}
           path: acs-tool
           persist-credentials: false
@@ -72,6 +72,25 @@ jobs:
           cd "$RUNNER_TEMP/acs-model"
           export COPILOT_HOME="$RUNNER_TEMP/acs-copilot-home"
           copilot -p "$(cat "$RUNNER_TEMP/acs-prompt.txt")" --silent --no-ask-user --no-auto-update \
+            --no-custom-instructions --disable-builtin-mcps --disable-mcp-server=computer-use \
+            --deny-tool='shell,read,write,url,memory' > "$RUNNER_TEMP/acs-model-response.json"
+      - name: Check initial Copilot response schema
+        id: initial_validation
+        continue-on-error: true
+        working-directory: acs-tool
+        run: |
+          python -m acs.copilot_context merge --repo ../candidate --response "$RUNNER_TEMP/acs-model-response.json" > /dev/null
+      - name: Retry Copilot once after invalid response
+        if: steps.initial_validation.outcome == 'failure'
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/acs-model-retry" "$RUNNER_TEMP/acs-copilot-retry-home"
+          cd "$RUNNER_TEMP/acs-model-retry"
+          export COPILOT_HOME="$RUNNER_TEMP/acs-copilot-retry-home"
+          prompt="$(cat "$RUNNER_TEMP/acs-prompt.txt")"
+          prompt="$prompt"$'\nThe previous response failed schema validation. Copy the seven-section JSON template exactly. Every section must contain ONLY id and items; use empty arrays for unsupported sections. Return JSON only.'
+          copilot -p "$prompt" --silent --no-ask-user --no-auto-update \
             --no-custom-instructions --disable-builtin-mcps --disable-mcp-server=computer-use \
             --deny-tool='shell,read,write,url,memory' > "$RUNNER_TEMP/acs-model-response.json"
       - name: Validate proposed AGENTS.md
