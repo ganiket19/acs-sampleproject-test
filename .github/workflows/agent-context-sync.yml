@@ -1,0 +1,147 @@
+name: Agent Context Sync
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'AGENTS.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acs-context-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  generate:
+    # This public sandbox runs only on its own default branch, never on fork PRs.
+    if: ${{ github.repository == 'ganiket19/acs-sampleproject-test' && github.ref_name == github.event.repository.default_branch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      changed: ${{ steps.proposal.outputs.changed }}
+      target_sha: ${{ steps.proposal.outputs.target_sha }}
+    steps:
+      - name: Check configuration
+        env:
+          ACS_REPOSITORY: ${{ vars.ACS_REPOSITORY }}
+          ACS_READ_TOKEN: ${{ secrets.ACS_READ_TOKEN }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+        run: |
+          if [[ -z "$ACS_REPOSITORY" || -z "$ACS_READ_TOKEN" || -z "$COPILOT_GITHUB_TOKEN" ]]; then
+            echo "::error::Configure ACS_REPOSITORY variable and ACS_READ_TOKEN and COPILOT_GITHUB_TOKEN repository secrets before running."
+            exit 1
+          fi
+      - name: Checkout candidate as data
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout pinned ACS
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.ACS_REPOSITORY }}
+          ref: '56562041207c28662ad3ebe675f2bfb426d3e5bf'
+          token: ${{ secrets.ACS_READ_TOKEN }}
+          path: acs-tool
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install GitHub Copilot CLI
+        run: npm install -g @github/copilot
+      - name: Scan and prepare evidence
+        working-directory: acs-tool
+        env:
+          BASE: ${{ github.event.before }}
+        run: |
+          python -m acs scan --repo ../candidate --ref HEAD
+          python -m acs.copilot_context prompt --repo ../candidate --base "$BASE" > "$RUNNER_TEMP/acs-prompt.txt"
+          test "$(wc -c < "$RUNNER_TEMP/acs-prompt.txt")" -le 100000
+      - name: Generate guidance with Copilot
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/acs-model" "$RUNNER_TEMP/acs-copilot-home"
+          cd "$RUNNER_TEMP/acs-model"
+          export COPILOT_HOME="$RUNNER_TEMP/acs-copilot-home"
+          copilot -p "$(cat "$RUNNER_TEMP/acs-prompt.txt")" --silent --no-ask-user --no-auto-update \
+            --no-custom-instructions --disable-builtin-mcps --disable-mcp-server=computer-use \
+            --deny-tool='shell,read,write,url,memory' > "$RUNNER_TEMP/acs-model-response.json"
+      - name: Validate proposed AGENTS.md
+        id: proposal
+        working-directory: acs-tool
+        run: |
+          mkdir -p "$RUNNER_TEMP/acs-proposal"
+          python -m acs.copilot_context merge --repo ../candidate --response "$RUNNER_TEMP/acs-model-response.json" > "$RUNNER_TEMP/acs-proposal/AGENTS.md"
+          test ! -L ../candidate/AGENTS.md
+          cp "$RUNNER_TEMP/acs-proposal/AGENTS.md" ../candidate/AGENTS.md
+          git -C ../candidate add -- AGENTS.md
+          python -m acs check --repo ../candidate --staged
+          echo "target_sha=$(git -C ../candidate rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if git -C ../candidate diff --cached --quiet -- AGENTS.md; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Agent context already current." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Validated AGENTS.md update ready for review." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload only reviewed-format proposal
+        if: steps.proposal.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: acs-agents-proposal
+          path: ${{ runner.temp }}/acs-proposal/AGENTS.md
+          retention-days: 3
+
+  publish:
+    needs: generate
+    if: needs.generate.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.generate.outputs.target_sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: acs-agents-proposal
+          path: ${{ runner.temp }}/acs-proposal
+      - name: Open AGENTS.md-only proposal pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_BRANCH: ${{ github.ref_name }}
+          EXPECTED_SHA: ${{ needs.generate.outputs.target_sha }}
+        run: |
+          set -euo pipefail
+          git check-ref-format --branch "$TARGET_BRANCH"
+          actual="$(git ls-remote origin "refs/heads/$TARGET_BRANCH" | cut -f1)"
+          if [[ "$actual" != "$EXPECTED_SHA" ]]; then
+            echo "::notice::Target branch moved; rerun on the latest commit."
+            exit 0
+          fi
+          branch="acs/context-${GITHUB_RUN_ID}"
+          # Fail safely if a rerun already published this branch.
+          if [[ -n "$(git ls-remote origin "refs/heads/$branch")" ]]; then
+            echo "::notice::Proposal branch already exists; review it in GitHub."
+            exit 0
+          fi
+          test ! -L AGENTS.md
+          cp "$RUNNER_TEMP/acs-proposal/AGENTS.md" AGENTS.md
+          git add -- AGENTS.md
+          [[ "$(git diff --cached --name-only)" == "AGENTS.md" ]]
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Update repository agent context"
+          git push origin "HEAD:refs/heads/$branch"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base "$TARGET_BRANCH" --head "$branch" \
+            --title "Update AGENTS.md with Agent Context Sync" \
+            --body "ACS validated the deterministic inventory and Copilot proposed evidence-backed context. Review all generated guidance before merging. Only AGENTS.md is changed."
