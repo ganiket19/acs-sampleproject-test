@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       changed: ${{ steps.generate.outputs.changed }}
+      publishable: ${{ steps.generate.outputs.publishable }}
       target_sha: ${{ steps.generate.outputs.target_sha }}
     steps:
       - name: Checkout target repository
@@ -59,6 +60,18 @@ jobs:
             [[ "${p##*/}" == AGENTS.md && -f "$p" && ! -L "$p" ]] || exit 1
           done < <(git diff --cached --name-only -z)
           echo "target_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # GitHub blocks GITHUB_TOKEN changes anywhere under .github/workflows.
+          # Keep the complete proposal as an artifact rather than requesting a PAT.
+          publishable=true
+          while IFS= read -r -d "" p; do
+            if [[ "$p" == .github/workflows/* ]]; then
+              publishable=false
+            fi
+          done < <(git diff --cached --name-only -z)
+          echo "publishable=$publishable" >> "$GITHUB_OUTPUT"
+          if [[ "$publishable" == false ]]; then
+            echo "Protected workflow-directory scope included; apply the full artifact patch manually with your authorized Git credentials." >> "$GITHUB_STEP_SUMMARY"
+          fi
           if git diff --cached --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "No AGENTS.md changes." >> "$GITHUB_STEP_SUMMARY"
@@ -77,7 +90,7 @@ jobs:
 
   publish:
     needs: generate
-    if: needs.generate.outputs.changed == 'true'
+    if: needs.generate.outputs.changed == 'true' && needs.generate.outputs.publishable == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
